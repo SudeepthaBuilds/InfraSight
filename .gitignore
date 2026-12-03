@@ -1,0 +1,59 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+dist/
+build/
+.next/
+backend/.env
+
+# InfraSight local secrets and generated files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Generated output and local test files
+runs/
+ai-analyzer/test_images/
+frontend/dist/
+*.backup
+*.camera-backup
+
+# InfraSight additional protection
+**/.env
+**/.env.*
+!**/.env.example
+runs/
+ai-analyzer/test_images/
+frontend/dist/
+*.backup
+*.camera-backup
+.vite/
