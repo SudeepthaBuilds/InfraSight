@@ -1,6 +1,5 @@
-
 """
-YOLO-based pothole detector for InfraSight.
+ONNX Runtime pothole detector for InfraSight.
 Preserves the existing detect(base64_image) interface.
 """
 
@@ -11,47 +10,53 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
+import onnxruntime as ort
 
 logger = logging.getLogger(__name__)
 
-# Model configuration
 MODEL_PATH = Path(
     os.getenv(
         "YOLO_MODEL_PATH",
-        str(Path(__file__).resolve().parents[1] / "weights" / "best.pt")
+        str(Path(__file__).resolve().parents[1] / "weights" / "best.onnx")
     )
 )
 
 CONFIDENCE_THRESHOLD = float(os.getenv("YOLO_CONFIDENCE", "0.25"))
+NMS_THRESHOLD = 0.70
+INPUT_SIZE = 640
 
-# Your trained model currently has class ID 0.
-# Your test confirmed that it detects a pothole.
 DEFAULT_CLASS_LABEL = os.getenv("YOLO_CLASS_LABEL", "Pothole")
 
-_model = None
+_session = None
 
 
 def _get_model():
-    """Load YOLO model once and reuse it."""
-    global _model
+    """Load ONNX model once and reuse it."""
+    global _session
 
-    if _model is None:
+    if _session is None:
         if not MODEL_PATH.exists():
-            raise FileNotFoundError(
-                f"YOLO model not found: {MODEL_PATH}"
-            )
+            raise FileNotFoundError(f"ONNX model not found: {MODEL_PATH}")
 
-        logger.info("Loading YOLO model: %s", MODEL_PATH)
-        _model = YOLO(str(MODEL_PATH))
-        logger.info("YOLO model loaded successfully")
+        logger.info("Loading ONNX model: %s", MODEL_PATH)
 
-    return _model
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+
+        _session = ort.InferenceSession(
+            str(MODEL_PATH),
+            sess_options=options,
+            providers=["CPUExecutionProvider"]
+        )
+
+        logger.info("ONNX model loaded successfully")
+
+    return _session
 
 
 def _decode_image(base64_image):
     """Decode base64 image into an OpenCV BGR image."""
-
     if not base64_image:
         raise ValueError("Image data is empty")
 
@@ -72,81 +77,152 @@ def _decode_image(base64_image):
     return image
 
 
+def _preprocess(image):
+    """Resize with letterboxing and prepare the ONNX input tensor."""
+    height, width = image.shape[:2]
+
+    scale = min(INPUT_SIZE / width, INPUT_SIZE / height)
+
+    new_width = round(width * scale)
+    new_height = round(height * scale)
+
+    resized = cv2.resize(
+        image,
+        (new_width, new_height),
+        interpolation=cv2.INTER_LINEAR
+    )
+
+    left = (INPUT_SIZE - new_width) // 2
+    top = (INPUT_SIZE - new_height) // 2
+
+    canvas = np.full(
+        (INPUT_SIZE, INPUT_SIZE, 3),
+        114,
+        dtype=np.uint8
+    )
+
+    canvas[
+        top:top + new_height,
+        left:left + new_width
+    ] = resized
+
+    # BGR to RGB, HWC to CHW, uint8 to normalized float32
+    tensor = canvas[:, :, ::-1].transpose(2, 0, 1)
+    tensor = np.ascontiguousarray(
+        tensor[None],
+        dtype=np.float32
+    ) / 255.0
+
+    return tensor, scale, left, top
+
+
 def detect(base64_image):
     """
-    Detect potholes using the trained YOLO model.
+    Detect potholes using ONNX Runtime.
 
-    Returns the same response structure expected by
-    routes/analyze.py.
+    Returns the same response structure expected by routes/analyze.py.
     """
-
     image = _decode_image(base64_image)
 
     image_height, image_width = image.shape[:2]
 
-    model = _get_model()
+    session = _get_model()
 
-    results = model.predict(
-        source=image,
-        conf=CONFIDENCE_THRESHOLD,
-        verbose=False
-    )
+    tensor, scale, pad_x, pad_y = _preprocess(image)
+
+    input_name = session.get_inputs()[0].name
+
+    output = session.run(
+        None,
+        {input_name: tensor}
+    )[0]
+
+    # Exported model output: [1, 5, 8400]
+    # Channels: center_x, center_y, width, height, confidence
+    detections = output[0].T
+
+    boxes_for_nms = []
+    scores = []
+    original_boxes = []
+
+    for detection in detections:
+        center_x, center_y, box_width, box_height, confidence = detection
+
+        confidence = float(confidence)
+
+        if confidence < CONFIDENCE_THRESHOLD:
+            continue
+
+        # Remove letterbox padding and scale to original image coordinates
+        x_center = (float(center_x) - pad_x) / scale
+        y_center = (float(center_y) - pad_y) / scale
+        width = float(box_width) / scale
+        height = float(box_height) / scale
+
+        x1 = max(0.0, x_center - width / 2)
+        y1 = max(0.0, y_center - height / 2)
+        x2 = min(float(image_width), x_center + width / 2)
+        y2 = min(float(image_height), y_center + height / 2)
+
+        width = max(0.0, x2 - x1)
+        height = max(0.0, y2 - y1)
+
+        if width <= 0 or height <= 0:
+            continue
+
+        boxes_for_nms.append([
+            int(round(x1)),
+            int(round(y1)),
+            int(round(width)),
+            int(round(height))
+        ])
+
+        scores.append(confidence)
+
+        original_boxes.append({
+            "x": (x1 + x2) / 2,
+            "y": (y1 + y2) / 2,
+            "width": width,
+            "height": height
+        })
 
     predictions = []
 
-    if results and results[0].boxes is not None:
-        boxes = results[0].boxes
+    if boxes_for_nms:
+        kept_indices = cv2.dnn.NMSBoxes(
+            boxes_for_nms,
+            scores,
+            CONFIDENCE_THRESHOLD,
+            NMS_THRESHOLD
+        )
 
-        xywh = boxes.xywh.cpu().numpy()
-        confidences = boxes.conf.cpu().numpy()
-        class_ids = boxes.cls.cpu().numpy().astype(int)
+        if len(kept_indices) > 0:
+            for index in np.array(kept_indices).flatten():
+                predictions.append({
+                    "class": DEFAULT_CLASS_LABEL,
+                    "confidence": scores[int(index)],
+                    "bbox": original_boxes[int(index)],
+                    "polygon": []
+                })
 
-        for bbox, confidence, class_id in zip(
-            xywh, confidences, class_ids
-        ):
-            center_x, center_y, width, height = bbox
-
-            model_name = str(
-                model.names.get(class_id, class_id)
-                if isinstance(model.names, dict)
-                else model.names[class_id]
-            )
-
-            # The trained model's class is stored as "0".
-            # Use the confirmed pothole label for this model.
-            label = (
-                DEFAULT_CLASS_LABEL
-                if model_name == "0"
-                else model_name
-            )
-
-            predictions.append({
-                "class": label,
-                "confidence": float(confidence),
-                "bbox": {
-                    "x": float(center_x),
-                    "y": float(center_y),
-                    "width": float(width),
-                    "height": float(height)
-                },
-                "polygon": []
-            })
-
-    damage_detected = len(predictions) > 0
+    predictions.sort(
+        key=lambda prediction: prediction["confidence"],
+        reverse=True
+    )
 
     logger.info(
-        "YOLO detection completed: %d detection(s)",
+        "ONNX detection completed: %d detection(s)",
         len(predictions)
     )
 
     return {
-        "damageDetected": damage_detected,
+        "damageDetected": len(predictions) > 0,
         "predictions": predictions,
         "imageWidth": image_width,
         "imageHeight": image_height,
         "message": (
             "Pothole detected"
-            if damage_detected
+            if predictions
             else "No pothole detected"
         )
     }
