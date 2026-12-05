@@ -288,7 +288,7 @@ const captureAutomaticFrame = () => {
     setAnalyzing(true);
     try {
       const imageToAnalyze = images[previewIdx] ?? images[0];
-      const res = await fetch(`/issues/analyze`, {
+      const res = await fetch(`${BACKEND}/issues/analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ image: imageToAnalyze, roadType }),
@@ -367,7 +367,7 @@ const processAutomaticFrame = async () => {
 
   try {
     // Step 1: Send frame for AI analysis
-    const analyzeRes = await fetch(`/issues/analyze`, {
+    const analyzeRes = await fetch(`${BACKEND}/issues/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
