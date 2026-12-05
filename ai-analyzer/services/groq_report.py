@@ -13,12 +13,9 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-GROQ_API_URL = "https://api.groqcloud.com/openai/v1/chat/completions"
 # Production Groq endpoint:
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-
-
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 def generate_report(
     damage_type: str,
     confidence: float,
