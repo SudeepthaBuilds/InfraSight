@@ -2,19 +2,35 @@ const express = require("express");
 const router = express.Router();
 const { createClient } = require("@supabase/supabase-js");
 
+
+const supabaseUrl = process.env.SUPABASE_URL?.trim();
+const supabaseKey = process.env.SUPABASE_KEY?.trim();
+
 let supabase = null;
-if (process.env.SUPABASE_URL && process.env.SUPABASE_KEY) {
+
+if (supabaseUrl && supabaseKey) {
   try {
-    supabase = createClient(
-      process.env.SUPABASE_URL,
-      process.env.SUPABASE_KEY
-    );
+    supabase = createClient(supabaseUrl, supabaseKey, {
+      global: {
+        headers: {
+          "User-Agent": "infrasight-backend/1.0"
+        }
+      },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false
+      }
+    });
+
+    console.log("Supabase client initialized.");
   } catch (e) {
     console.warn("Supabase init error:", e.message);
   }
 } else {
-  console.warn("⚠️ SUPABASE_URL or SUPABASE_KEY missing in backend/.env. Database operations will use in-memory store.");
+  console.warn("Supabase environment variables are missing.");
 }
+
 
 // In-memory fallback database store
 const mockIssues = [];
