@@ -377,8 +377,11 @@ const processAutomaticFrame = async () => {
     });
 
     if (!analyzeRes.ok) {
-      throw new Error("AI analysis request failed");
-    }
+  const errorBody = await analyzeRes.text();
+  throw new Error(
+    `AI analysis failed (${analyzeRes.status}): ${errorBody.slice(0, 500)}`
+  );
+}
 
     const data = await analyzeRes.json();
 
@@ -420,7 +423,7 @@ const processAutomaticFrame = async () => {
     };
 
     // Step 6: Automatically save the issue
-    const submitRes = await fetch(`/issues`, {
+    const submitRes = await fetch(`${BACKEND}/issues`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -437,11 +440,12 @@ const processAutomaticFrame = async () => {
       type: "success",
     });
 
-  } catch (error) {
-    console.error("Automatic detection error:", error);
-    setToast({
-      message: error.message || "Automatic detection failed",
-      type: "error",
+ 
+} catch (error) {
+  console.error("Automatic detection error:", error);
+  setToast({
+    message: error.message || "Automatic AI detection failed",
+    type: "error"
     });
   } finally {
     autoProcessingRef.current = false;

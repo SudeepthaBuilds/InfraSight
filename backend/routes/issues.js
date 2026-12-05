@@ -175,10 +175,13 @@ router.post("/analyze", async (req, res) => {
       body: JSON.stringify({ image, roadType: roadType || "arterial" }),
     });
 
-    if (!analyzerResponse.ok) {
-      throw new Error(`Analyzer service error: ${analyzerResponse.status}`);
-    }
-
+    
+if (!analyzerResponse.ok) {
+  const errorBody = await analyzerResponse.text();
+  throw new Error(
+    `Analyzer service error ${analyzerResponse.status}: ${errorBody.slice(0, 500)}`
+  );
+}
     const aiResult = await analyzerResponse.json();
 
     // Step 2: No damage detected – return immediately
