@@ -140,7 +140,7 @@ def detect(base64_image):
     # Exported model output: [1, 5, 8400]
     # Channels: center_x, center_y, width, height, confidence
     detections = output[0].T
-
+    logger.info("DEBUG: Output shape=%s, max confidence=%.6f", output.shape, float(np.max(detections[:, 4])))
     boxes_for_nms = []
     scores = []
     original_boxes = []
